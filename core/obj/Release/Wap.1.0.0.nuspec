@@ -1,0 +1,27 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2012/06/nuspec.xsd">
+  <metadata>
+    <id>Wap</id>
+    <version>1.0.0</version>
+    <authors>mathsu</authors>
+    <license type="expression">MIT</license>
+    <licenseUrl>https://licenses.nuget.org/MIT</licenseUrl>
+    <icon>icon.png</icon>
+    <readme>README.md</readme>
+    <description>WhatsApp Web API client library for .NET</description>
+    <tags>whatsapp api websocket signal-protocol e2e</tags>
+    <repository type="git" url="https://github.com/mathsu/wap" />
+    <dependencies>
+      <group targetFramework="net8.0">
+        <dependency id="Google.Protobuf" version="3.28.3" exclude="Build,Analyzers" />
+        <dependency id="QRCoder" version="1.6.0" exclude="Build,Analyzers" />
+        <dependency id="Sodium.Core" version="1.4.0" exclude="Build,Analyzers" />
+      </group>
+    </dependencies>
+  </metadata>
+  <files>
+    <file src="/Users/mathsu/Documents/wap/wap/core/bin/Release/net8.0/core.dll" target="lib/net8.0/core.dll" />
+    <file src="/Users/mathsu/Documents/wap/wap/README.md" target="README.md" />
+    <file src="/Users/mathsu/Documents/wap/wap/core/public/icon.png" target="icon.png" />
+  </files>
+</package>

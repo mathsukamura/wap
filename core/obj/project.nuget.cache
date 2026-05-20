@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "dgSpecHash": "AunWxSf1VOs=",
+  "success": true,
+  "projectFilePath": "/Users/mathsu/Documents/wap/wap/core/core.csproj",
+  "expectedPackageFiles": [
+    "/Users/mathsu/.nuget/packages/google.protobuf/3.28.3/google.protobuf.3.28.3.nupkg.sha512",
+    "/Users/mathsu/.nuget/packages/grpc.tools/2.68.1/grpc.tools.2.68.1.nupkg.sha512",
+    "/Users/mathsu/.nuget/packages/libsodium/1.0.20.1/libsodium.1.0.20.1.nupkg.sha512",
+    "/Users/mathsu/.nuget/packages/qrcoder/1.6.0/qrcoder.1.6.0.nupkg.sha512",
+    "/Users/mathsu/.nuget/packages/sodium.core/1.4.0/sodium.core.1.4.0.nupkg.sha512"
+  ],
+  "logs": []
+}

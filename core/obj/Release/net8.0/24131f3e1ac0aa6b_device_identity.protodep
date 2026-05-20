@@ -1,0 +1,2 @@
+obj/Release/net8.0/DeviceIdentity.cs: Proto/client_payload.proto\
+ Proto/device_identity.proto

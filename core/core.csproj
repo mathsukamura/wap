@@ -1,0 +1,37 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <RootNamespace>Wap</RootNamespace>
+
+        <PackageId>Wap</PackageId>
+        <Version>1.1.0</Version>
+        <Authors>mathsu</Authors>
+        <Description>WhatsApp Web API client library for .NET</Description>
+        <PackageTags>whatsapp;api;websocket;signal-protocol;e2e</PackageTags>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+        <PackageIcon>icon.png</PackageIcon>
+        <RepositoryUrl>https://github.com/mathsu/wap</RepositoryUrl>
+        <RepositoryType>git</RepositoryType>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <None Include="..\README.md" Pack="true" PackagePath="" />
+        <None Include="public\icon.png" Pack="true" PackagePath="" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Google.Protobuf" Version="3.28.3" />
+        <PackageReference Include="Grpc.Tools" Version="2.68.1" PrivateAssets="All" />
+        <PackageReference Include="Sodium.Core" Version="1.4.0" />
+        <PackageReference Include="QRCoder" Version="1.6.0" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Protobuf Include="Proto\**\*.proto" ProtoRoot="Proto" CompileOutputs="true" GrpcServices="None" />
+    </ItemGroup>
+
+</Project>
