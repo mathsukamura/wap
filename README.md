@@ -12,9 +12,14 @@ Connects directly to WhatsApp Web via WebSocket, implementing the full protocol 
 
 ## Features
 
-- Full Noise_XX handshake with certificate validation
+- Full Noise_XX handshake with protobuf-wrapped `ClientPayload` and certificate validation
 - Signal Protocol (X3DH, Double Ratchet, Sender Key for groups)
-- QR Code and Pairing Code authentication
+- Ed25519 signing with Curve25519 identity key derivation
+- QR Code and Pairing Code authentication with automatic ref fetch
+- Multi-device message fanout (encrypts per-device)
+- Sender Key distribution for group messaging
+- Pre-key upload and management (`PreKeyManager` auto-wired)
+- Automatic session establishment via `usync` pre-key bundle fetch
 - Send/receive text, image, video, audio, document, sticker, contact, location, reaction
 - End-to-end encrypted media upload/download
 - Group management (create, invite, promote, demote, settings)
@@ -24,10 +29,11 @@ Connects directly to WhatsApp Web via WebSocket, implementing the full protocol 
 - App State Sync (contacts, chat actions, push names)
 - History sync
 - Auto-reconnect with exponential backoff
+- Auto-save credentials on login and key updates
 - Link preview generation
-- Pre-key rotation
 - Identity change detection
 - File-based session persistence
+- Thread-safe event emitter and concurrent data structures
 
 ## Requirements
 
@@ -35,6 +41,12 @@ Connects directly to WhatsApp Web via WebSocket, implementing the full protocol 
 - NuGet packages: `Google.Protobuf`, `Grpc.Tools`, `Sodium.Core`, `QRCoder`
 
 ## Installation
+
+```bash
+dotnet add package Wap --version 2.0.0
+```
+
+Or from source:
 
 ```bash
 git clone https://github.com/mathsukamura/wap.git
@@ -73,8 +85,8 @@ await client.SendTextAsync(jid, "Hello from Wap!");
 // Text
 await client.SendTextAsync(jid, "Hello!");
 
-// Reaction
-await client.SendReactionAsync(jid, messageId, "\ud83d\udc4d");
+// Reaction (fromMe: true if reacting to own message)
+await client.SendReactionAsync(jid, messageId, "\ud83d\udc4d", fromMe: false);
 
 // Location
 await client.SendLocationAsync(jid, -23.55, -46.63, "São Paulo");
@@ -191,26 +203,46 @@ client.OnIdentityChanged(evt => { });
 ```
 core/
 ├── Auth/            QR Code and Pairing Code authentication
-├── Crypto/          Curve25519, AES, HMAC, HKDF, Noise Protocol
-├── Proto/           Protobuf definitions (handshake, messages, device identity)
+├── Crypto/          Curve25519, AES-CTR/CBC/GCM, HMAC, HKDF, Ed25519, Noise Protocol
+├── Proto/           Protobuf definitions (handshake, client payload, messages, device identity)
 ├── Signal/          Signal Protocol (Double Ratchet, X3DH, Sender Key, PreKey management)
-├── Socket/          WebSocket, message layers, media, groups, chats, channels, business
+├── Socket/          WebSocket, message layers, multi-device fanout, media, groups, chats, channels, business
 ├── Store/           File-based credential and key persistence
 ├── Sync/            App State Sync (LTHash, mutations, patches)
 ├── Types/           Core types (JID, events, config, binary nodes)
-├── WABinary/        WhatsApp binary XML encoder/decoder
+├── WABinary/        WhatsApp binary XML encoder/decoder (single + double-byte token dictionaries)
 └── WapClient.cs     Main entry point
 ```
 
 ## How It Works
 
 1. Opens a WebSocket to WhatsApp Web
-2. Performs Noise_XX handshake (Curve25519 ECDH + AES-256-GCM)
-3. Authenticates via QR Code or Pairing Code
-4. All frames encrypted with AES-256-GCM over Noise transport
-5. Messages encoded in WhatsApp's proprietary binary XML format
-6. Payloads serialized as Protocol Buffers
-7. End-to-end encryption via Signal Protocol (per-device Double Ratchet for 1:1, Sender Key for groups)
+2. Performs Noise_XX handshake (Curve25519 ECDH + AES-256-GCM) with protobuf-wrapped messages
+3. Sends `ClientPayload` with device registration data (identity key, signed pre-key, registration ID)
+4. Authenticates via QR Code or Pairing Code
+5. Uploads pre-keys to the server for session establishment
+6. All frames encrypted with AES-256-GCM over Noise transport
+7. Messages encoded in WhatsApp's proprietary binary XML format
+8. Payloads serialized as Protocol Buffers
+9. End-to-end encryption via Signal Protocol (per-device Double Ratchet for 1:1, Sender Key for groups)
+10. Automatic `usync` queries to fetch recipient pre-key bundles before first message
+11. Multi-device fanout: encrypts separately for each of the recipient's devices
+
+## What's New in 2.0.0
+
+- **Correct AES-CTR implementation** (was using AES-CFB)
+- **Ed25519 signing key** with proper Curve25519 derivation for Signal identity
+- **Protobuf-wrapped Noise handshake** (`HandshakeMessage` + `ClientPayload`)
+- **Automatic QR flow** with server ref fetch
+- **Pre-key upload** via `PreKeyManager` (auto-wired on connection)
+- **`usync` pre-key bundle fetch** for automatic session establishment
+- **Multi-device message fanout** (encrypts for all recipient devices)
+- **Sender Key distribution** for group messages
+- **Double-byte WABinary token dictionaries** (768 additional protocol tokens)
+- **Thread-safe internals** (`ConcurrentDictionary`, `Interlocked`, lock-based event emitter)
+- **Auto-save credentials** on login, pre-key upload, and connection events
+- **Fixed resource leaks** (`IAsyncDisposable`, scope management, `HttpClient` reuse)
+- **Fixed fire-and-forget tasks** (all background errors are now caught and reported)
 
 ## Contributing
 

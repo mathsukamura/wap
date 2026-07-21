@@ -7,7 +7,7 @@
         <RootNamespace>Wap</RootNamespace>
 
         <PackageId>Wap</PackageId>
-        <Version>1.1.0</Version>
+        <Version>2.0.0</Version>
         <Authors>mathsu</Authors>
         <Description>WhatsApp Web API client library for .NET</Description>
         <PackageTags>whatsapp;api;websocket;signal-protocol;e2e</PackageTags>
