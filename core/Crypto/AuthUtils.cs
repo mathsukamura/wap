@@ -8,14 +8,17 @@ public static class AuthUtils
     {
         var noiseKey = CryptoUtils.GenerateCurveKeyPair();
         var pairingEphemeral = CryptoUtils.GenerateCurveKeyPair();
-        var signedIdentity = CryptoUtils.GenerateCurveKeyPair();
-        var signedPreKey = CryptoUtils.GenerateSignedPreKey(signedIdentity, 1);
+
+        var signingKey = CryptoUtils.GenerateSigningKeyPair();
+        var signedIdentity = CryptoUtils.Ed25519ToCurve25519(signingKey);
+        var signedPreKey = CryptoUtils.GenerateSignedPreKey(signingKey, 1);
 
         return new AuthenticationCreds
         {
             NoiseKey = noiseKey,
             PairingEphemeralKeyPair = pairingEphemeral,
             SignedIdentityKey = signedIdentity,
+            SigningKey = signingKey,
             SignedPreKey = signedPreKey,
             RegistrationId = CryptoUtils.GenerateRegistrationId(),
             AdvSecretKey = CryptoUtils.RandomBytes(32),

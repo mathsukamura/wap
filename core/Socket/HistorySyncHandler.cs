@@ -6,6 +6,7 @@ namespace Wap.Socket;
 
 public class HistorySyncHandler
 {
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
     private readonly WapSocket _socket;
 
     public event Action<HistorySyncData>? OnHistorySync;
@@ -121,9 +122,8 @@ public class HistorySyncHandler
     {
         try
         {
-            using var http = new HttpClient();
             var url = $"https://mmg.whatsapp.net{directPath}";
-            return await http.GetByteArrayAsync(url);
+            return await Http.GetByteArrayAsync(url);
         }
         catch
         {

@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using System.Net.WebSockets;
+using Google.Protobuf;
 using Wap.Core;
 using Wap.Crypto;
+using Wap.Proto;
 using Wap.Types;
 using Wap.WABinary;
 
@@ -15,8 +18,8 @@ public class WapSocket : IAsyncDisposable
     private readonly WapEventEmitter _events;
     private ClientWebSocket? _ws;
     private CancellationTokenSource? _cts;
-    private readonly Dictionary<string, TaskCompletionSource<BinaryNode>> _pendingRequests = new();
-    private uint _epoch;
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<BinaryNode>> _pendingRequests = new();
+    private int _epoch;
 
     public WapEventEmitter Events => _events;
     public bool IsConnected => _ws?.State == WebSocketState.Open;
@@ -42,8 +45,16 @@ public class WapSocket : IAsyncDisposable
         await _ws.ConnectAsync(new Uri(_config.WaWebSocketUrl), _cts.Token);
         await PerformNoiseHandshake();
 
-        _ = Task.Run(ReceiveLoop);
-        _ = Task.Run(KeepAliveLoop);
+        _ = Task.Run(async () =>
+        {
+            try { await ReceiveLoop(); }
+            catch (Exception ex) { OnBackgroundError(ex); }
+        });
+        _ = Task.Run(async () =>
+        {
+            try { await KeepAliveLoop(); }
+            catch (Exception ex) { OnBackgroundError(ex); }
+        });
     }
 
     public async Task<BinaryNode> SendQueryAsync(BinaryNode node, int? timeoutMs = null)
@@ -51,14 +62,18 @@ public class WapSocket : IAsyncDisposable
         var id = node.GetAttr(Global.Id) ?? GenerateMessageTag();
         node.Attrs[Global.Id] = id;
 
-        var tcs = new TaskCompletionSource<BinaryNode>();
+        var tcs = new TaskCompletionSource<BinaryNode>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingRequests[id] = tcs;
 
         await SendNodeAsync(node);
 
         var timeout = timeoutMs ?? _config.DefaultQueryTimeoutMs;
         using var cts = new CancellationTokenSource(timeout);
-        await using var reg = cts.Token.Register(() => tcs.TrySetCanceled());
+        await using var reg = cts.Token.Register(() =>
+        {
+            tcs.TrySetCanceled();
+            _pendingRequests.TryRemove(id, out _);
+        });
 
         return await tcs.Task;
     }
@@ -73,6 +88,13 @@ public class WapSocket : IAsyncDisposable
     public async Task DisconnectAsync()
     {
         _cts?.Cancel();
+
+        foreach (var kvp in _pendingRequests)
+        {
+            if (_pendingRequests.TryRemove(kvp.Key, out var tcs))
+                tcs.TrySetCanceled();
+        }
+
         if (_ws?.State == WebSocketState.Open)
             await _ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
         _events.RemoveAll();
@@ -90,16 +112,41 @@ public class WapSocket : IAsyncDisposable
         _noise.Init();
         var creds = _config.Auth ?? AuthUtils.InitAuthCreds();
 
+        // Step 1: Send ClientHello with ephemeral key
         var ephemeral = CryptoUtils.GenerateCurveKeyPair();
-        var handshakeMsg = _noise.CreateHandshakeMessage(ephemeral.Public);
-        await SendRawAsync(BuildHandshakePayload(handshakeMsg));
+        var ephemeralPublic = _noise.CreateHandshakeMessage(ephemeral.Public);
 
-        var serverHello = await ReceiveRawAsync();
-        _noise.ProcessHandshakeResponse(serverHello, ephemeral);
+        var clientHello = new HandshakeMessage
+        {
+            ClientHello = new ClientHello { Ephemeral = ByteString.CopyFrom(ephemeralPublic) }
+        };
+        await SendRawAsync(BuildHandshakePayload(clientHello.ToByteArray()));
 
+        // Step 2: Receive and process ServerHello
+        var serverFrame = await ReceiveRawAsync();
+        var serverHandshake = HandshakeMessage.Parser.ParseFrom(serverFrame);
+        var sh = serverHandshake.ServerHello;
+
+        var serverHelloBytes = CryptoUtils.Concat(
+            sh.Ephemeral.ToByteArray(),
+            sh.Static.ToByteArray(),
+            sh.Payload.ToByteArray()
+        );
+        _noise.ProcessHandshakeResponse(serverHelloBytes, ephemeral);
+
+        // Step 3: Send ClientFinish with client payload
         var clientPayload = BuildClientPayload(creds);
-        var clientFinish = _noise.CreateClientFinish(creds.NoiseKey, clientPayload);
-        await SendRawAsync(BuildHandshakePayload(clientFinish));
+        var clientFinishBytes = _noise.CreateClientFinish(creds.NoiseKey, clientPayload);
+
+        var clientFinish = new HandshakeMessage
+        {
+            ClientFinish = new ClientFinish
+            {
+                Static = ByteString.CopyFrom(clientFinishBytes[..48]),
+                Payload = ByteString.CopyFrom(clientFinishBytes[48..])
+            }
+        };
+        await SendRawAsync(BuildHandshakePayload(clientFinish.ToByteArray()));
 
         _noise.FinishInit();
         EmitConnectionUpdate(ConnectionState.Open);
@@ -142,7 +189,7 @@ public class WapSocket : IAsyncDisposable
     private void HandleNode(BinaryNode node)
     {
         var id = node.GetAttr(Global.Id);
-        if (id != null && _pendingRequests.Remove(id, out var tcs))
+        if (id != null && _pendingRequests.TryRemove(id, out var tcs))
         {
             tcs.TrySetResult(node);
             return;
@@ -177,11 +224,7 @@ public class WapSocket : IAsyncDisposable
                 HandleStreamError(node);
                 break;
             case "success":
-                _events.Emit("connection.update", new ConnectionUpdate
-                {
-                    Connection = ConnectionState.Open,
-                    IsNewLogin = false
-                });
+                HandleSuccess(node);
                 break;
             case "failure":
                 HandleFailure(node);
@@ -193,7 +236,9 @@ public class WapSocket : IAsyncDisposable
     {
         var type = node.GetAttr(Global.Type);
         _events.Emit($"notification.{type}", node);
-        _ = SendAck(node);
+        _ = SendAck(node).ContinueWith(t =>
+            OnBackgroundError(t.Exception!.InnerException!),
+            TaskContinuationOptions.OnlyOnFaulted);
     }
 
     private void HandleIb(BinaryNode node)
@@ -215,6 +260,43 @@ public class WapSocket : IAsyncDisposable
             EmitDisconnect(DisconnectReason.ConnectionReplaced);
         else
             EmitDisconnect(DisconnectReason.BadSession);
+    }
+
+    private void HandleSuccess(BinaryNode node)
+    {
+        var isNewLogin = _config.Auth?.Registered != true;
+
+        if (_config.Auth != null)
+        {
+            _config.Auth.Registered = true;
+
+            var platform = node.GetAttr("platform");
+            var pushName = node.GetAttr("push_name");
+            var lid = node.GetAttr("lid");
+
+            var deviceIdentity = node.FindChild("device-identity");
+            if (deviceIdentity?.ContentBytes is { Length: > 0 } identityBytes)
+            {
+                try
+                {
+                    var advIdentity = ADVSignedDeviceIdentity.Parser.ParseFrom(identityBytes);
+                    _config.Auth.Account = new AccountInfo
+                    {
+                        Details = advIdentity.Details.ToByteArray(),
+                        AccountSignatureKey = advIdentity.AccountSignatureKey.ToByteArray(),
+                        AccountSignature = advIdentity.AccountSignature.ToByteArray(),
+                        DeviceSignature = advIdentity.DeviceSignature.ToByteArray()
+                    };
+                }
+                catch { /* ignore parse errors for now */ }
+            }
+        }
+
+        _events.Emit("connection.update", new ConnectionUpdate
+        {
+            Connection = ConnectionState.Open,
+            IsNewLogin = isNewLogin
+        });
     }
 
     private void HandleFailure(BinaryNode node)
@@ -329,11 +411,69 @@ public class WapSocket : IAsyncDisposable
 
     private static byte[] BuildClientPayload(AuthenticationCreds creds)
     {
-        return CryptoUtils.Concat(
-            creds.SignedIdentityKey.Public,
-            creds.SignedPreKey.Public,
-            creds.SignedPreKey.Signature
-        );
+        var spk = creds.SignedPreKey;
+
+        var payload = new ClientPayload
+        {
+            ConnectType = ClientPayload.Types.ConnectType.WifiUnknown,
+            ConnectReason = ClientPayload.Types.ConnectReason.UserActivated,
+            Passive = creds.Registered,
+            UserAgent = new UserAgent
+            {
+                Platform = UserAgent.Types.Platform.Web,
+                AppVersion = new AppVersion { Primary = 2, Secondary = 2409, Tertiary = 2 },
+                Mcc = "000",
+                Mnc = "000",
+                OsVersion = "0.1",
+                Manufacturer = "",
+                Device = "Desktop",
+                OsBuildNumber = "0.1"
+            },
+            WebInfo = new WebInfo
+            {
+                WebSubPlatform = WebInfo.Types.WebSubPlatform.WebBrowser
+            },
+            Device = 0,
+            DevicePairingData = new DevicePairingRegistrationData
+            {
+                ERegid = ByteString.CopyFrom(EncodeUint32BE(creds.RegistrationId)),
+                EKeytype = ByteString.CopyFrom([5]),
+                EIdent = ByteString.CopyFrom(creds.SignedIdentityKey.Public),
+                ESkeyId = ByteString.CopyFrom(EncodeUint24BE(spk.KeyId)),
+                ESkeyVal = ByteString.CopyFrom(spk.Public),
+                ESkeySig = ByteString.CopyFrom(spk.Signature)
+            }
+        };
+
+        if (creds.Me != null)
+            payload.Username = ulong.Parse(creds.Me.User);
+
+        return payload.ToByteArray();
+    }
+
+    private static byte[] EncodeUint32BE(uint value)
+    {
+        var bytes = new byte[4];
+        bytes[0] = (byte)(value >> 24);
+        bytes[1] = (byte)(value >> 16);
+        bytes[2] = (byte)(value >> 8);
+        bytes[3] = (byte)value;
+        return bytes;
+    }
+
+    private static byte[] EncodeUint24BE(int value)
+    {
+        var bytes = new byte[3];
+        bytes[0] = (byte)(value >> 16);
+        bytes[1] = (byte)(value >> 8);
+        bytes[2] = (byte)value;
+        return bytes;
+    }
+
+    private void OnBackgroundError(Exception ex)
+    {
+        Console.Error.WriteLine($"Background task error: {ex}");
+        EmitDisconnect(DisconnectReason.ConnectionLost);
     }
 
     private void EmitConnectionUpdate(ConnectionState state) =>
@@ -348,5 +488,5 @@ public class WapSocket : IAsyncDisposable
         });
 
     private string GenerateMessageTag() =>
-        $"{_epoch++}.{Guid.NewGuid():N}"[..20];
+        $"{Interlocked.Increment(ref _epoch)}.{Guid.NewGuid():N}"[..20];
 }

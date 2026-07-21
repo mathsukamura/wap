@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Google.Protobuf;
 using Wap.Core;
 using Wap.Proto;
@@ -10,10 +11,8 @@ public class MessageRecvLayer
 {
     private readonly WapSocket _socket;
     private readonly SignalRepository _signal;
-    private readonly Dictionary<string, int> _retryCounters = new();
+    private readonly ConcurrentDictionary<string, int> _retryCounters = new();
     private readonly int _maxRetryCount;
-
-    private readonly HashSet<string> _knownIdentityKeys = new();
 
     public event Action<DecryptedMessage>? OnMessageReceived;
     public event Action<string, Exception>? OnDecryptionError;
@@ -29,7 +28,9 @@ public class MessageRecvLayer
 
     private void HandleIncomingMessage(BinaryNode node)
     {
-        _ = ProcessMessageAsync(node);
+        _ = ProcessMessageAsync(node).ContinueWith(t =>
+            OnDecryptionError?.Invoke("", t.Exception!.InnerException!),
+            TaskContinuationOptions.OnlyOnFaulted);
     }
 
     private async Task ProcessMessageAsync(BinaryNode node)
@@ -47,7 +48,9 @@ public class MessageRecvLayer
             var decrypted = await DecryptMessageNode(from, participant, encNode);
             var message = Message.Parser.ParseFrom(decrypted);
 
-            HandleSenderKeyDistribution(from, participant, message);
+            await HandleSenderKeyDistribution(from, participant, message);
+
+            _retryCounters.TryRemove(msgId, out _);
 
             var result = BuildDecryptedMessage(msgId, from, participant, type, message);
             OnMessageReceived?.Invoke(result);
@@ -83,7 +86,7 @@ public class MessageRecvLayer
         return await _signal.DecryptGroupMessage(senderKeyId, ciphertext);
     }
 
-    private void HandleSenderKeyDistribution(string from, string? participant, Message message)
+    private async Task HandleSenderKeyDistribution(string from, string? participant, Message message)
     {
         if (message.SenderKeyDistributionMessage == null) return;
 
@@ -91,10 +94,17 @@ public class MessageRecvLayer
         var senderJid = Jid.Parse(participant ?? from);
         var senderKeyId = $"{skdm.GroupId}::{senderJid}";
 
-        _ = _signal.ProcessSenderKeyDistribution(
-            senderKeyId,
-            skdm.AxolotlSenderKeyDistributionMessage.ToByteArray()
-        );
+        try
+        {
+            await _signal.ProcessSenderKeyDistribution(
+                senderKeyId,
+                skdm.AxolotlSenderKeyDistributionMessage.ToByteArray()
+            );
+        }
+        catch (Exception ex)
+        {
+            OnDecryptionError?.Invoke($"skdm:{senderKeyId}", ex);
+        }
     }
 
     private static DecryptedMessage BuildDecryptedMessage(
@@ -153,10 +163,13 @@ public class MessageRecvLayer
 
         OnDecryptionError?.Invoke(msgId, ex);
 
-        var retryCount = _retryCounters.GetValueOrDefault(msgId, 0) + 1;
-        _retryCounters[msgId] = retryCount;
+        var retryCount = _retryCounters.AddOrUpdate(msgId, 1, (_, c) => c + 1);
 
-        if (retryCount > _maxRetryCount) return;
+        if (retryCount > _maxRetryCount)
+        {
+            _retryCounters.TryRemove(msgId, out _);
+            return;
+        }
 
         await SendRetryReceipt(node, retryCount);
     }

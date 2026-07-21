@@ -37,7 +37,7 @@ Connects directly to WhatsApp Web via WebSocket, implementing the full protocol 
 ## Installation
 
 ```bash
-git clone https://github.com/seu-usuario/wap.git
+git clone https://github.com/mathsukamura/wap.git
 cd wap
 dotnet restore
 dotnet build

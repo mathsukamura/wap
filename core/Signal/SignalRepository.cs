@@ -91,15 +91,31 @@ public class SignalRepository
 
     public async Task<byte[]> CreateSenderKeyDistribution(string groupId)
     {
-        var state = await GetOrCreateSenderKey(groupId);
-        var cipher = new GroupCipher(state);
-        return cipher.CreateDistributionMessage();
+        await _mutex.WaitAsync();
+        try
+        {
+            var state = await GetOrCreateSenderKey(groupId);
+            var cipher = new GroupCipher(state);
+            return cipher.CreateDistributionMessage();
+        }
+        finally
+        {
+            _mutex.Release();
+        }
     }
 
     public async Task ProcessSenderKeyDistribution(string senderKeyId, byte[] distribution)
     {
-        var state = GroupCipher.ProcessDistributionMessage(distribution);
-        await StoreSenderKey(senderKeyId, state);
+        await _mutex.WaitAsync();
+        try
+        {
+            var state = GroupCipher.ProcessDistributionMessage(distribution);
+            await StoreSenderKey(senderKeyId, state);
+        }
+        finally
+        {
+            _mutex.Release();
+        }
     }
 
     public async Task InjectE2ESession(Jid jid, byte[] remoteIdentityKey, byte[] remoteSignedPreKey,

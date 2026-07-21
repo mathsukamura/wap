@@ -14,11 +14,11 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyDescriptionAttribute("WhatsApp Web API client library for .NET")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.1.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.1.0+bdd90c559cf5252b68e6070690a636d4f98846fc")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.1.0+72f4e4684a95a7ff35baee8d236da62522a73c17")]
 [assembly: System.Reflection.AssemblyProductAttribute("core")]
 [assembly: System.Reflection.AssemblyTitleAttribute("core")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.1.0.0")]
-[assembly: System.Reflection.AssemblyMetadataAttribute("RepositoryUrl", "https://github.com/mathsu/wap")]
+[assembly: System.Reflection.AssemblyMetadataAttribute("RepositoryUrl", "https://github.com/mathsukamura/wap")]
 
 // Gerado pela classe WriteCodeFragment do MSBuild.
 

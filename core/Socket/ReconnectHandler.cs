@@ -8,7 +8,7 @@ public class ReconnectHandler
     private readonly SocketConfig _config;
     private readonly WapEventEmitter _events;
     private int _retryCount;
-    private bool _isReconnecting;
+    private int _isReconnecting;
 
     public int MaxRetries { get; set; } = 10;
     public int BaseDelayMs { get; set; } = 1000;
@@ -32,13 +32,12 @@ public class ReconnectHandler
     public void Reset()
     {
         _retryCount = 0;
-        _isReconnecting = false;
+        Interlocked.Exchange(ref _isReconnecting, 0);
     }
 
     private async Task TryReconnect()
     {
-        if (_isReconnecting) return;
-        _isReconnecting = true;
+        if (Interlocked.CompareExchange(ref _isReconnecting, 1, 0) != 0) return;
 
         while (_retryCount < MaxRetries)
         {
@@ -56,7 +55,7 @@ public class ReconnectHandler
             {
                 await _connectFunc();
                 _retryCount = 0;
-                _isReconnecting = false;
+                Interlocked.Exchange(ref _isReconnecting, 0);
                 return;
             }
             catch
@@ -73,7 +72,7 @@ public class ReconnectHandler
             }
         }
 
-        _isReconnecting = false;
+        Interlocked.Exchange(ref _isReconnecting, 0);
     }
 
     private int CalculateBackoff()

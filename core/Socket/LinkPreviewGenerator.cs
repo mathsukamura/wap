@@ -41,7 +41,7 @@ public static partial class LinkPreviewGenerator
         return match.Success ? match.Value : null;
     }
 
-    private static LinkPreview ParseHtml(string url, string html)
+    private static LinkPreview? ParseHtml(string url, string html)
     {
         var title = ExtractMeta(html, "og:title")
             ?? ExtractMeta(html, "twitter:title")
@@ -58,7 +58,7 @@ public static partial class LinkPreviewGenerator
         var siteName = ExtractMeta(html, "og:site_name");
 
         if (title == null && description == null)
-            return null!;
+            return null;
 
         return new LinkPreview
         {

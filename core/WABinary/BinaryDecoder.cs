@@ -100,8 +100,18 @@ public class BinaryDecoder
         };
     }
 
-    private string ReadDoubleDictString(int tableIndex) =>
-        $"dict:{tableIndex}:{ReadByte()}";
+    private string ReadDoubleDictString(int tableIndex)
+    {
+        var idx = ReadByte();
+        var table = tableIndex switch
+        {
+            1 => Constants.DictionaryTokens1,
+            2 => Constants.DictionaryTokens2,
+            3 => Constants.DictionaryTokens3,
+            _ => null
+        };
+        return table != null && idx < table.Length ? table[idx] : $"dict:{tableIndex}:{idx}";
+    }
 
     private string ReadJidPair()
     {

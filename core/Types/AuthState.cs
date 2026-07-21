@@ -5,6 +5,7 @@ public class AuthenticationCreds
     public KeyPair NoiseKey { get; set; } = null!;
     public KeyPair PairingEphemeralKeyPair { get; set; } = null!;
     public KeyPair SignedIdentityKey { get; set; } = null!;
+    public KeyPair SigningKey { get; set; } = null!;
     public SignedKeyPair SignedPreKey { get; set; } = null!;
     public uint RegistrationId { get; set; }
     public byte[] AdvSecretKey { get; set; } = null!;

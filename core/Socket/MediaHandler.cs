@@ -6,7 +6,7 @@ namespace Wap.Socket;
 
 public class MediaHandler
 {
-    private static readonly HttpClient Http = new();
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
 
     private static readonly Dictionary<MediaType, string> MediaPaths = new()
     {

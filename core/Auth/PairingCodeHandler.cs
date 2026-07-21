@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Wap.Crypto;
 using Wap.Types;
 
@@ -16,7 +17,7 @@ public class PairingCodeHandler
     {
         var code = new char[8];
         for (var i = 0; i < 8; i++)
-            code[i] = (char)('0' + Random.Shared.Next(10));
+            code[i] = (char)('0' + RandomNumberGenerator.GetInt32(10));
 
         return new string(code);
     }

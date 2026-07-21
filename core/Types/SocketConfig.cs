@@ -12,6 +12,7 @@ public class SocketConfig
     public bool MarkOnlineOnConnect { get; set; } = true;
     public LogLevel LogLevel { get; set; } = LogLevel.Info;
     public BrowserInfo Browser { get; set; } = BrowserInfo.Default;
+    public string? MediaAuthToken { get; set; }
     public AuthenticationCreds? Auth { get; set; }
     public ISignalKeyStore? Keys { get; set; }
 }

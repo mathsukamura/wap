@@ -6,18 +6,11 @@ namespace Wap.Crypto;
 public class NoiseHandler
 {
     private static readonly byte[] WaHeader = "Noise_XX_25519_AESGCM_SHA256\0\0\0\0"u8.ToArray();
-    private static readonly byte[] WaStaticPublicKey =
-    [
-        0x4D, 0x41, 0x49, 0x4E, 0x5F, 0x53, 0x54, 0x41,
-        0x54, 0x49, 0x43, 0x5F, 0x50, 0x55, 0x42, 0x4C,
-        0x49, 0x43, 0x5F, 0x4B, 0x45, 0x59, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    ];
-
     private byte[] _hash;
     private byte[] _salt;
     private byte[] _encKey;
     private byte[] _decKey;
+    private byte[] _serverStatic = [];
     private uint _writeCounter;
     private uint _readCounter;
     private bool _isFinished;
@@ -68,6 +61,7 @@ public class NoiseHandler
         var certPayload = Decrypt(payloadCiphertext);
         ValidateServerCertificate(certPayload, serverStatic);
 
+        _serverStatic = serverStatic;
         return serverStatic;
     }
 
@@ -95,7 +89,7 @@ public class NoiseHandler
         var staticCiphertext = Encrypt(noiseKeyPair.Public);
         MixIntoHash(staticCiphertext);
 
-        var sharedSecret = CryptoUtils.SharedKey(noiseKeyPair.Private, _decKey);
+        var sharedSecret = CryptoUtils.SharedKey(noiseKeyPair.Private, _serverStatic);
         MixIntoKey(sharedSecret);
 
         var payloadCiphertext = Encrypt(payload);
@@ -150,8 +144,9 @@ public class NoiseHandler
     {
         var expanded = CryptoUtils.Hkdf(sharedSecret, 64, [], _salt);
         _salt = expanded[..32];
-        _encKey = expanded[32..64];
-        _decKey = expanded[32..64];
+        var cipherKey = expanded[32..64];
+        _encKey = cipherKey;
+        _decKey = cipherKey;
         _readCounter = 0;
         _writeCounter = 0;
     }

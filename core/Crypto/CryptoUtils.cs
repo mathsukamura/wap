@@ -22,6 +22,19 @@ public static class CryptoUtils
         return new KeyPair(publicKey, privateKey);
     }
 
+    public static KeyPair GenerateSigningKeyPair()
+    {
+        var ed25519 = PublicKeyAuth.GenerateKeyPair();
+        return new KeyPair(ed25519.PublicKey, ed25519.PrivateKey);
+    }
+
+    public static KeyPair Ed25519ToCurve25519(KeyPair ed25519KeyPair)
+    {
+        var curvePrivate = PublicKeyAuth.ConvertEd25519SecretKeyToCurve25519SecretKey(ed25519KeyPair.Private);
+        var curvePublic = PublicKeyAuth.ConvertEd25519PublicKeyToCurve25519PublicKey(ed25519KeyPair.Public);
+        return new KeyPair(curvePublic, curvePrivate);
+    }
+
     public static byte[] SharedKey(byte[] privateKey, byte[] publicKey) =>
         ScalarMult.Mult(privateKey, publicKey);
 
@@ -81,16 +94,48 @@ public static class CryptoUtils
 
     public static byte[] AesEncryptCtr(byte[] plaintext, byte[] key, byte[] iv)
     {
-        using var aes = Aes.Create();
-        aes.Key = key;
-        return aes.EncryptCfb(plaintext, iv, PaddingMode.None);
+        return AesCtr(plaintext, key, iv);
     }
 
     public static byte[] AesDecryptCtr(byte[] ciphertext, byte[] key, byte[] iv)
     {
+        return AesCtr(ciphertext, key, iv);
+    }
+
+    private static byte[] AesCtr(byte[] input, byte[] key, byte[] iv)
+    {
         using var aes = Aes.Create();
         aes.Key = key;
-        return aes.DecryptCfb(ciphertext, iv, PaddingMode.None);
+        aes.Mode = CipherMode.ECB;
+        aes.Padding = PaddingMode.None;
+
+        var output = new byte[input.Length];
+        var counter = new byte[16];
+        Array.Copy(iv, counter, Math.Min(iv.Length, 16));
+
+        var encryptor = aes.CreateEncryptor();
+        var encryptedCounter = new byte[16];
+
+        for (var offset = 0; offset < input.Length; offset += 16)
+        {
+            encryptor.TransformBlock(counter, 0, 16, encryptedCounter, 0);
+
+            var bytesToProcess = Math.Min(16, input.Length - offset);
+            for (var j = 0; j < bytesToProcess; j++)
+                output[offset + j] = (byte)(input[offset + j] ^ encryptedCounter[j]);
+
+            IncrementCounter(counter);
+        }
+
+        return output;
+    }
+
+    private static void IncrementCounter(byte[] counter)
+    {
+        for (var i = counter.Length - 1; i >= 0; i--)
+        {
+            if (++counter[i] != 0) break;
+        }
     }
 
     public static byte[] HmacSign(byte[] data, byte[] key, HashAlgorithmName algorithm)

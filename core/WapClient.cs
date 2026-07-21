@@ -22,6 +22,7 @@ public class WapClient : IAsyncDisposable
     private readonly QrCodeHandler _qrHandler;
     private readonly ReconnectHandler _reconnect;
     private readonly HistorySyncHandler _historySync;
+    private readonly PreKeyManager? _preKeyManager;
 
     public GroupLayer Groups { get; }
     public ChatLayer Chats { get; }
@@ -51,7 +52,15 @@ public class WapClient : IAsyncDisposable
         {
             _messageSender = new MessageSendLayer(socket, signal, config);
             _messageReceiver = new MessageRecvLayer(socket, signal, config.MaxMsgRetryCount);
-            _mediaSender = new MediaSendLayer(_messageSender, "");
+            _mediaSender = new MediaSendLayer(_messageSender, config.MediaAuthToken ?? "");
+        }
+
+        if (config.Keys != null && config.Auth != null)
+        {
+            _preKeyManager = new PreKeyManager(config.Keys, config.Auth, node => socket.SendQueryAsync(node));
+            _socket.Events.On<int>("prekey.count", count =>
+                _ = _preKeyManager.UploadIfNeeded(count).ContinueWith(async _ => await SaveCredsIfNeeded(),
+                    TaskContinuationOptions.OnlyOnRanToCompletion));
         }
 
         _socket.Events.On<ConnectionUpdate>("connection.update", _reconnect.HandleDisconnect);
@@ -81,10 +90,97 @@ public class WapClient : IAsyncDisposable
         return new WapClient(config, socket, authState, signal);
     }
 
+    public void SetMediaAuthToken(string token) => _mediaSender?.UpdateAuthToken(token);
+
     public async Task ConnectAsync()
     {
         _reconnect.Reset();
+
+        // Listen for success to save creds and stop QR
+        var loginTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _socket.Events.On<ConnectionUpdate>("connection.update", update =>
+        {
+            if (update.Connection == ConnectionState.Open)
+                loginTcs.TrySetResult();
+        });
+
         await _socket.ConnectAsync();
+
+        if (_config.Auth?.Registered == true)
+        {
+            // Reconnection — wait for success node
+            await loginTcs.Task;
+            await SaveCredsIfNeeded();
+        }
+        else
+        {
+            // New login — start QR flow
+            await StartQrFlow(loginTcs);
+        }
+
+        // Upload pre-keys if needed
+        if (_preKeyManager != null && _config.Auth?.ServerHasPreKeys != true)
+        {
+            await _preKeyManager.UploadPreKeys();
+            await SaveCredsIfNeeded();
+        }
+    }
+
+    private async Task StartQrFlow(TaskCompletionSource loginTcs)
+    {
+        using var qrCts = new CancellationTokenSource(_config.QrTimeoutMs);
+
+        _qrHandler.OnQrGenerated += qr =>
+            _socket.Events.Emit("connection.update", new ConnectionUpdate { Qr = qr });
+
+        // Cancel QR loop when login succeeds
+        _ = loginTcs.Task.ContinueWith(_ => _qrHandler.StopQrRefresh(), TaskContinuationOptions.OnlyOnRanToCompletion);
+
+        var qrTask = _qrHandler.StartQrRefreshLoop(FetchQrRef, qrCts.Token);
+
+        // Wait for either QR timeout or login success
+        var completed = await Task.WhenAny(qrTask, loginTcs.Task);
+        if (completed == qrTask && !loginTcs.Task.IsCompleted)
+            throw new TimeoutException("QR code scan timed out");
+
+        // Login succeeded — mark registered and save
+        if (_config.Auth != null)
+            _config.Auth.Registered = true;
+
+        await SaveCredsIfNeeded();
+    }
+
+    private async Task<byte[]> FetchQrRef()
+    {
+        var node = new BinaryNode
+        {
+            Tag = Tags.Iq,
+            Attrs = new Dictionary<string, string>
+            {
+                [Global.To] = Global.ServerWhatsapp,
+                [Global.Type] = Global.TypeGet,
+                [Global.Xmlns] = "w:web"
+            },
+            Content = new BinaryNodeList([new BinaryNode { Tag = "ref" }])
+        };
+
+        var response = await _socket.SendQueryAsync(node);
+        var refNode = response.FindChild("ref");
+        var refText = refNode?.ContentBytes;
+        if (refText != null)
+            return refText;
+
+        // Fallback: try string content
+        if (refNode?.Content is BinaryNodeString s)
+            return Convert.FromBase64String(s.Value);
+
+        throw new InvalidOperationException("Failed to get QR ref from server");
+    }
+
+    private async Task SaveCredsIfNeeded()
+    {
+        if (_authState != null)
+            await _authState.SaveCreds();
     }
 
     public async Task DisconnectAsync() => await _socket.DisconnectAsync();
@@ -92,8 +188,8 @@ public class WapClient : IAsyncDisposable
     public async Task<MessageInfo> SendTextAsync(Jid to, string text, MessageOptions? options = null) =>
         await GetMessageSender().SendTextMessage(to, text, options);
 
-    public async Task<MessageInfo> SendReactionAsync(Jid to, string messageId, string emoji) =>
-        await GetMessageSender().SendReaction(to, messageId, emoji);
+    public async Task<MessageInfo> SendReactionAsync(Jid to, string messageId, string emoji, bool fromMe = false) =>
+        await GetMessageSender().SendReaction(to, messageId, emoji, fromMe);
 
     public async Task<MessageInfo> SendContactAsync(Jid to, string displayName, string vcard) =>
         await GetMessageSender().SendContactMessage(to, displayName, vcard);
@@ -214,7 +310,11 @@ public class WapClient : IAsyncDisposable
     public static async Task<LinkPreview?> GenerateLinkPreviewAsync(string url) =>
         await LinkPreviewGenerator.GenerateAsync(url);
 
-    public async ValueTask DisposeAsync() => await _socket.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await _socket.DisposeAsync();
+        _authState?.Dispose();
+    }
 
     private MessageSendLayer GetMessageSender() =>
         _messageSender ?? throw new InvalidOperationException("Signal keys not configured");

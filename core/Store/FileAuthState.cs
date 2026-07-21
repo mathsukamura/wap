@@ -4,7 +4,7 @@ using Wap.Types;
 
 namespace Wap.Store;
 
-public class FileAuthState
+public class FileAuthState : IDisposable
 {
     private readonly string _folder;
     private readonly SemaphoreSlim _lock = new(1, 1);
@@ -25,20 +25,28 @@ public class FileAuthState
 
     public async Task<AuthenticationCreds> LoadCreds()
     {
-        var path = Path.Combine(_folder, "creds.json");
-
-        if (File.Exists(path))
+        await _lock.WaitAsync();
+        try
         {
-            var json = await File.ReadAllTextAsync(path);
-            Creds = Deserialize<AuthenticationCreds>(json);
-        }
-        else
-        {
-            Creds = AuthUtils.InitAuthCreds();
-            await SaveCreds();
-        }
+            var path = Path.Combine(_folder, "creds.json");
 
-        return Creds;
+            if (File.Exists(path))
+            {
+                var json = await File.ReadAllTextAsync(path);
+                Creds = Deserialize<AuthenticationCreds>(json);
+            }
+            else
+            {
+                Creds = AuthUtils.InitAuthCreds();
+                await SaveCredsInternal();
+            }
+
+            return Creds;
+        }
+        finally
+        {
+            _lock.Release();
+        }
     }
 
     public async Task SaveCreds()
@@ -46,14 +54,19 @@ public class FileAuthState
         await _lock.WaitAsync();
         try
         {
-            var path = Path.Combine(_folder, "creds.json");
-            var json = Serialize(Creds);
-            await File.WriteAllTextAsync(path, json);
+            await SaveCredsInternal();
         }
         finally
         {
             _lock.Release();
         }
+    }
+
+    private async Task SaveCredsInternal()
+    {
+        var path = Path.Combine(_folder, "creds.json");
+        var json = Serialize(Creds);
+        await File.WriteAllTextAsync(path, json);
     }
 
     public async Task<T?> LoadKey<T>(string category, string id) where T : class
@@ -80,12 +93,19 @@ public class FileAuthState
         }
     }
 
-    public Task RemoveKey(string category, string id)
+    public async Task RemoveKey(string category, string id)
     {
-        var path = BuildKeyPath(category, id);
-        if (File.Exists(path))
-            File.Delete(path);
-        return Task.CompletedTask;
+        await _lock.WaitAsync();
+        try
+        {
+            var path = BuildKeyPath(category, id);
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        finally
+        {
+            _lock.Release();
+        }
     }
 
     private string BuildKeyPath(string category, string id)
@@ -93,6 +113,8 @@ public class FileAuthState
         var sanitized = id.Replace("/", "__").Replace(":", "-");
         return Path.Combine(_folder, $"{category}-{sanitized}.json");
     }
+
+    public void Dispose() => _lock.Dispose();
 
     private static string Serialize<T>(T obj) =>
         JsonSerializer.Serialize(obj, JsonOptions);
